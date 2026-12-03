@@ -1,0 +1,18 @@
+FROM docker.io/library/python:3.12-slim
+
+ARG APP_VERSION=dev
+ENV APP_VERSION=${APP_VERSION} \
+    PORT=8080 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+COPY VERSION /app/VERSION
+COPY podman/app/ /app/
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"
+
+CMD ["python3", "/app/server.py"]

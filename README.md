@@ -7,6 +7,9 @@ Set up [Tailscale](https://tailscale.com/) on your Raspberry Pi and Mac so you c
 - [`scripts/pi-setup.sh`](scripts/pi-setup.sh) — Installs Tailscale on the Raspberry Pi, enables `tailscaled`, turns on **Tailscale SSH** (`--ssh`), ensures `openssh-server` is running with keepalive settings, and prints your Pi's Tailscale IP and MagicDNS name.
 - [`scripts/mac-setup.sh`](scripts/mac-setup.sh) — Checks/installs Tailscale on macOS (`brew install --cask tailscale`) and writes an idempotent `Host` entry into `~/.ssh/config` for terminal SSH and VS Code / Antigravity Remote-SSH.
 - [`scripts/deploy.sh`](scripts/deploy.sh) — Deploys code from your Mac to the Pi over Tailscale (`rsync` push mode) or updates the repo directly on the Pi (`git pull` pull mode), with optional post-deploy commands.
+- [`scripts/podman-setup.sh`](scripts/podman-setup.sh) — Installs rootless Podman on the Raspberry Pi and sets up a `systemd` user timer that periodically checks GitHub for new versions.
+- [`scripts/podman-update.sh`](scripts/podman-update.sh) — Checks the GitHub version (`VERSION` file, GitHub Release, Git tag, or commit), pulls updated code, rebuilds the Podman image, swaps the running container, and rolls back automatically if health checks fail.
+- [`podman/Containerfile`](podman/Containerfile) & [`podman/app/server.py`](podman/app/server.py) — Example containerized service with `/health` check and version reporting from [`VERSION`](VERSION).
 - [`.env.example`](.env.example) — Optional configuration template (copy to `.env` if you want defaults saved locally).
 
 ---
@@ -87,3 +90,32 @@ No port forwarding needed. From anywhere in the world:
   ```
 - Add `--post-deploy "sudo systemctl restart my-service"` (or configure `POST_DEPLOY_CMD` in `.env`) to automatically restart your app after deploying.
 - Use `--dry-run` on any script to preview every command before executing it.
+
+---
+
+## Step 6: Automatic GitHub-versioned updates on the Pi with Podman
+
+Run this once on your Raspberry Pi (`prototype@hermes`) inside the repo:
+
+```bash
+cd ~/tailscale-setup && git pull --ff-only
+chmod +x scripts/*.sh
+./scripts/podman-setup.sh --interval 5min
+```
+
+What this sets up:
+1. Installs rootless `podman` and configures `systemd` user linger + `podman-updater.timer` (runs every `5min` by default).
+2. On each timer tick, `scripts/podman-update.sh` checks GitHub (`VERSION` file by default, or `--source release` / `--source tag` / `--source commit`).
+3. When a new version is detected on GitHub, it pulls the code, builds a new Podman image, replaces the running container (`pi-app`), verifies `HEALTHCHECK_URL`, and automatically rolls back to the previous image if the new container fails.
+
+### Triggering an automatic update
+1. Bump [`VERSION`](VERSION) (for example `1.0.0` -> `1.0.1`), edit your app under [`podman/app/`](podman/app/) (or point `CONTAINERFILE` / `TARGET_REPO_DIR` in `.env` to your own app), and push to GitHub.
+2. Within the timer interval (or immediately with `./scripts/podman-update.sh`), the Pi builds and switches to the new version.
+3. Verify the live version:
+   ```bash
+   curl http://hermes:8080/
+   # or on the Pi:
+   podman ps
+   systemctl --user status podman-updater.timer
+   journalctl --user -u podman-updater.service -n 50 --no-pager
+   ```

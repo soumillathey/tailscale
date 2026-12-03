@@ -1,0 +1,11 @@
+[Unit]
+Description=Check GitHub version and auto-update Podman container (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=__REPO_ROOT__
+ExecStart=/usr/bin/env bash __REPO_ROOT__/scripts/podman-update.sh
+StandardOutput=journal
+StandardError=journal
