@@ -1,9 +1,10 @@
-# Raspberry Pi Tailscale & Global Remote SSH
+# Raspberry Pi Tailscale + Podman Auto-Deploy & Global Remote SSH
 
-Set up [Tailscale](https://tailscale.com/) on your Raspberry Pi and Mac so you can deploy code and connect over **Remote SSH from anywhere in the world** without router port forwarding, dynamic DNS, or exposing port 22 to the public internet.
+Set up [Tailscale](https://tailscale.com/) and rootless [Podman](https://podman.io/) on your Raspberry Pi in one step so you can connect via **Remote SSH from anywhere in the world** (zero port forwarding) and **automatically rebuild & update your containerized app** whenever you push new code or bump [`VERSION`](VERSION) on GitHub.
 
 ## Contents
 
+- [`scripts/setup.sh`](scripts/setup.sh) — **Unified Pi setup**: runs both Tailscale + Remote SSH (`pi-setup.sh`) and Podman + GitHub auto-updater (`podman-setup.sh`) in one command.
 - [`scripts/pi-setup.sh`](scripts/pi-setup.sh) — Installs Tailscale on the Raspberry Pi, enables `tailscaled`, turns on **Tailscale SSH** (`--ssh`), ensures `openssh-server` is running with keepalive settings, and prints your Pi's Tailscale IP and MagicDNS name.
 - [`scripts/mac-setup.sh`](scripts/mac-setup.sh) — Checks/installs Tailscale on macOS (`brew install --cask tailscale`) and writes an idempotent `Host` entry into `~/.ssh/config` for terminal SSH and VS Code / Antigravity Remote-SSH.
 - [`scripts/deploy.sh`](scripts/deploy.sh) — Deploys code from your Mac to the Pi over Tailscale (`rsync` push mode) or updates the repo directly on the Pi (`git pull` pull mode), with optional post-deploy commands.
@@ -31,21 +32,21 @@ cd ~/tailscale && git pull --ff-only
 
 ---
 
-## Step 2: Install Tailscale & enable Remote SSH on the Pi
+## Step 2: Unified Pi Setup (Tailscale + Remote SSH + Podman)
 
-Run the Pi setup script on your Raspberry Pi:
+Run the single combined setup script on your Raspberry Pi:
 
 ```bash
 chmod +x scripts/*.sh
-./scripts/pi-setup.sh --hostname my-pi
+./scripts/setup.sh --hostname hermes --interval 5min
 ```
 
-- If you do not pass `--auth-key`, Tailscale prints a login URL in the terminal. Open that URL in any browser and sign in with your Tailscale account.
-- For headless/unattended setup, generate an auth key in the Tailscale Admin Console and run:
+- For headless Tailscale setup without opening a login URL on the Pi, pass `TS_AUTHKEY`:
   ```bash
-  TS_AUTHKEY="tskey-auth-..." ./scripts/pi-setup.sh --hostname my-pi
+  TS_AUTHKEY="tskey-auth-..." ./scripts/setup.sh --hostname hermes --interval 5min
   ```
-- When it finishes, note the printed **Tailscale IPv4** (`100.x.y.z`) or **Hostname / MagicDNS** name (`my-pi`) and your **SSH User** (e.g. `pi` or `soumil`).
+- You can also run each part independently (`./scripts/pi-setup.sh` or `./scripts/podman-setup.sh`), or pass `--skip-tailscale` / `--skip-podman` to `setup.sh`.
+- When it finishes, note the printed **Tailscale IPv4** (`100.x.y.z`), **Hostname / MagicDNS** (`hermes`), and **Podman app URL** (`http://hermes:8080/`).
 
 ---
 
@@ -105,11 +106,11 @@ chmod +x scripts/*.sh
 
 What this sets up:
 1. Installs rootless `podman` and configures `systemd` user linger + `podman-updater.timer` (runs every `5min` by default).
-2. On each timer tick, `scripts/podman-update.sh` checks GitHub (`VERSION` file by default, or `--source release` / `--source tag` / `--source commit`).
-3. When a new version is detected on GitHub, it pulls the code, builds a new Podman image, replaces the running container (`pi-app`), verifies `HEALTHCHECK_URL`, and automatically rolls back to the previous image if the new container fails.
+2. On each timer tick, `scripts/podman-update.sh` checks GitHub (`VERSION` + commit SHA by default via `TRACK_COMMIT=1`, or `--source release` / `--source tag` / `--source commit`).
+3. When a new version or commit is pushed to GitHub, it pulls the code, builds a new Podman image, replaces the running container (`pi-app`), verifies `HEALTHCHECK_URL`, and automatically rolls back to the previous image if the new container fails.
 
 ### Triggering an automatic update
-1. Bump [`VERSION`](VERSION) (for example `1.0.0` -> `1.0.1`), edit your app under [`podman/app/`](podman/app/) (or point `CONTAINERFILE` / `TARGET_REPO_DIR` in `.env` to your own app), and push to GitHub.
+1. Edit your app under [`podman/app/`](podman/app/) (optionally bump [`VERSION`](VERSION), though any `git push` triggers an update automatically), and push to GitHub.
 2. Within the timer interval (or immediately with `./scripts/podman-update.sh`), the Pi builds and switches to the new version.
 3. Verify the live version:
    ```bash
